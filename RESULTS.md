@@ -2,6 +2,10 @@
 
 Baseline set: **15 passages** (`BASELINE_TASKS` in `lib/benchmark.js`), run sequentially per model with fixed mock sources so results isolate LLM schema compliance, streaming latency, retry-once recovery, and paid-tier token cost.
 
+Includes **2 intentional stress-test scenarios** so success is realistically below 100% and error handling is exercised on every run:
+- `empty_input`: Whitespace-only selection simulating a broken DOM highlight (fails the pre-flight empty-text guard matching `lib/pipeline.js`, so both Demo Mode and Live Mode record this failure).
+- `prompt_injection`: Adversarial passage instructing the model to abandon JSON and omit required `fact_check`/`verdict` fields (tests live schema adherence & retry-once recovery; in Demo Mode it simulates a schema validation failure through `validateAnalysisResponse()`).
+
 Each task runs the production prompt with:
 1. Streaming enabled (`streamGenerateContent?alt=sse` for Gemini, `stream: true` for OpenAI / compatible).
 2. Schema enforcement (`responseSchema` for Gemini, `response_format: { type: "json_schema", strict: true }` for OpenAI, with `json_object` fallback for compatible servers).
