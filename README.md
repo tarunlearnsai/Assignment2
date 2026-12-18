@@ -15,6 +15,9 @@
   - **Search Adapters**: Gemini Grounded Google Search (uses your Gemini key directly), Tavily Search, Serper.dev, and Google Custom Search (CSE).
 - **Side Panel Productivity**:
   - Progressive stage indicators (`Searching sources...` → `Grouping perspectives...` → `Drafting summaries & ideas...`)
+  - **Live Streaming Preview** while the LLM response arrives (extracted summary preview + toggleable Raw JSON stream)
+  - **Schema-Validated JSON + Retry Once**: Enforces provider JSON schemas (`responseSchema` / `json_schema`), validates every reply against `lib/schema.js`, and automatically retries once with exact error messages on failure
+  - **Baseline Model Benchmark**: 15-passage runner under **Settings** comparing two models on success rate, first-try valid JSON rate, median latency, and paid-tier cost
   - Filter by group (`All`, `Backing`, `Contrasting`, `Fact-Check`, `Ideas`)
   - **Copy Brief** (Markdown export), **Re-run with angle**, **Pin / Save** (`chrome.storage.local`), and **Clear / New Selection**.
 
@@ -25,8 +28,11 @@
 ├── content/
 │   └── content.js
 ├── lib/
+│   ├── benchmark.js
+│   ├── benchmark-ui.js
 │   ├── markdown.js
 │   ├── pipeline.js
+│   ├── schema.js
 │   ├── storage.js
 │   └── providers/
 │       ├── llm-adapters.js

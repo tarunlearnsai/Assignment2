@@ -5,10 +5,12 @@ import {
   resetAnalysisState
 } from "./lib/storage.js";
 import { runAnalysisPipeline } from "./lib/pipeline.js";
+import { runBaselineBenchmark } from "./lib/benchmark.js";
 import { testLlmConnection } from "./lib/providers/llm-adapters.js";
 import { testSearchConnection } from "./lib/providers/search-adapters.js";
 
 const MENU_ID = "analyze-with-contextlens";
+let benchmarkAbortController = null;
 
 function setupExtension() {
   chrome.contextMenus.removeAll(() => {
@@ -136,6 +138,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: results.llm.ok && results.search.ok, results });
     })();
     return true;
+  }
+
+  if (message.type === "RUN_BENCHMARK") {
+    if (benchmarkAbortController) {
+      benchmarkAbortController.abort();
+    }
+    const controller = new AbortController();
+    benchmarkAbortController = controller;
+
+    (async () => {
+      try {
+        const base = await getSettings();
+        const candidate = { ...base, ...(message.settings || {}) };
+        const report = await runBaselineBenchmark({
+          models: message.models,
+          settings: candidate,
+          signal: controller.signal
+        });
+        sendResponse({ ok: report.status === "done", report });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || "Benchmark failed" });
+      } finally {
+        if (benchmarkAbortController === controller) {
+          benchmarkAbortController = null;
+        }
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === "CANCEL_BENCHMARK") {
+    if (benchmarkAbortController) {
+      benchmarkAbortController.abort();
+      benchmarkAbortController = null;
+    }
+    sendResponse({ ok: true });
+    return false;
   }
 
   return false;

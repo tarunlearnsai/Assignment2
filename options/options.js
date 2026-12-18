@@ -1,4 +1,11 @@
-import { getSettings, saveSettings } from "../lib/storage.js";
+import {
+  STORAGE_KEYS,
+  getBenchmarkResults,
+  getSettings,
+  saveSettings
+} from "../lib/storage.js";
+import { getDefaultBenchmarkModels } from "../lib/benchmark.js";
+import { renderBenchmarkReport } from "../lib/benchmark-ui.js";
 
 const els = {
   form: document.getElementById("optionsForm"),
@@ -22,8 +29,34 @@ const els = {
   serperFields: document.getElementById("optSerperFields"),
   googleCseFields: document.getElementById("optGoogleCseFields"),
   status: document.getElementById("optStatus"),
-  testBtn: document.getElementById("optTestBtn")
+  testBtn: document.getElementById("optTestBtn"),
+  benchModelA: document.getElementById("optBenchModelA"),
+  benchModelB: document.getElementById("optBenchModelB"),
+  runBenchBtn: document.getElementById("optRunBenchmarkBtn"),
+  cancelBenchBtn: document.getElementById("optCancelBenchmarkBtn"),
+  benchProgress: document.getElementById("optBenchmarkProgress"),
+  benchTableWrap: document.getElementById("optBenchmarkTableWrap"),
+  benchFootnote: document.getElementById("optBenchmarkFootnote")
 };
+
+function renderBenchmark(report) {
+  renderBenchmarkReport({
+    report,
+    tableWrapEl: els.benchTableWrap,
+    progressEl: els.benchProgress,
+    footnoteEl: els.benchFootnote,
+    runBtnEl: els.runBenchBtn,
+    cancelBtnEl: els.cancelBenchBtn
+  });
+}
+
+function syncBenchmarkDefaults(provider, overwrite = false) {
+  const [defaultA, defaultB] = getDefaultBenchmarkModels(provider);
+  els.benchModelA.placeholder = defaultA;
+  els.benchModelB.placeholder = defaultB;
+  if (overwrite || !els.benchModelA.value.trim()) els.benchModelA.value = defaultA;
+  if (overwrite || !els.benchModelB.value.trim()) els.benchModelB.value = defaultB;
+}
 
 function syncSubfields() {
   const llm = els.llmProvider.value;
@@ -67,7 +100,10 @@ function showStatus(ok, lines) {
 }
 
 async function init() {
-  const settings = await getSettings();
+  const [settings, benchmark] = await Promise.all([
+    getSettings(),
+    getBenchmarkResults()
+  ]);
   els.demoMode.checked = Boolean(settings.demoMode);
   els.floatingTrigger.checked = Boolean(settings.floatingTriggerEnabled);
   els.surroundingContext.checked = Boolean(settings.includeSurroundingContext);
@@ -84,9 +120,54 @@ async function init() {
   els.googleCseCx.value = settings.googleCseCx || "";
 
   syncSubfields();
+  syncBenchmarkDefaults(els.llmProvider.value);
+  renderBenchmark(benchmark);
 
-  els.llmProvider.addEventListener("change", syncSubfields);
+  els.llmProvider.addEventListener("change", () => {
+    syncSubfields();
+    syncBenchmarkDefaults(els.llmProvider.value, true);
+  });
   els.searchProvider.addEventListener("change", syncSubfields);
+
+  els.runBenchBtn.addEventListener("click", () => {
+    const candidate = collectValues();
+    const [defaultA, defaultB] = getDefaultBenchmarkModels(candidate.llmProvider);
+    const modelA = els.benchModelA.value.trim() || defaultA;
+    const modelB = els.benchModelB.value.trim() || defaultB;
+
+    els.runBenchBtn.disabled = true;
+    els.runBenchBtn.textContent = "Running...";
+    els.cancelBenchBtn.classList.remove("hidden");
+    els.benchProgress.textContent = `Starting benchmark: ${modelA} vs ${modelB}...`;
+    els.benchProgress.classList.remove("hidden");
+
+    chrome.runtime.sendMessage(
+      { type: "RUN_BENCHMARK", settings: candidate, models: [modelA, modelB] },
+      (resp) => {
+        void chrome.runtime.lastError;
+        if (resp && !resp.ok && resp.error) {
+          els.benchProgress.textContent = `Benchmark error: ${resp.error}`;
+          els.benchProgress.classList.remove("hidden");
+          els.runBenchBtn.disabled = false;
+          els.runBenchBtn.textContent = "Run Baseline (15)";
+          els.cancelBenchBtn.classList.add("hidden");
+        }
+      }
+    );
+  });
+
+  els.cancelBenchBtn.addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "CANCEL_BENCHMARK" }, () => {
+      void chrome.runtime.lastError;
+    });
+  });
+
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (changes[STORAGE_KEYS.BENCHMARK]?.newValue) {
+      renderBenchmark(changes[STORAGE_KEYS.BENCHMARK].newValue);
+    }
+  });
 
   els.testBtn.addEventListener("click", () => {
     const candidate = collectValues();

@@ -1,6 +1,7 @@
 import {
   STORAGE_KEYS,
   getAnalysisState,
+  getBenchmarkResults,
   getPinnedAnalyses,
   getSettings,
   removePinnedAnalysis,
@@ -9,6 +10,13 @@ import {
   togglePinAnalysis
 } from "../lib/storage.js";
 import { analysisToMarkdown } from "../lib/markdown.js";
+import { extractPartialOverallSummary } from "../lib/schema.js";
+import {
+  formatCostUsd,
+  formatLatency,
+  getDefaultBenchmarkModels
+} from "../lib/benchmark.js";
+import { renderBenchmarkReport } from "../lib/benchmark-ui.js";
 
 const SAMPLES = {
   ai: {
@@ -59,6 +67,13 @@ const els = {
   clearBtn: document.getElementById("clearBtn"),
 
   loadingState: document.getElementById("loadingState"),
+  retryNoticeBanner: document.getElementById("retryNoticeBanner"),
+  retryNoticeErrors: document.getElementById("retryNoticeErrors"),
+  streamPreviewCard: document.getElementById("streamPreviewCard"),
+  streamCharCount: document.getElementById("streamCharCount"),
+  toggleRawStreamBtn: document.getElementById("toggleRawStreamBtn"),
+  streamSummaryPreview: document.getElementById("streamSummaryPreview"),
+  streamRawOutput: document.getElementById("streamRawOutput"),
   errorState: document.getElementById("errorState"),
   errorMessage: document.getElementById("errorMessage"),
   retryBtn: document.getElementById("retryBtn"),
@@ -98,14 +113,23 @@ const els = {
   serperFields: document.getElementById("serperFields"),
   googleCseFields: document.getElementById("googleCseFields"),
   testResultBox: document.getElementById("testResultBox"),
-  testConnectionBtn: document.getElementById("testConnectionBtn")
+  testConnectionBtn: document.getElementById("testConnectionBtn"),
+  benchModelA: document.getElementById("benchModelA"),
+  benchModelB: document.getElementById("benchModelB"),
+  runBenchmarkBtn: document.getElementById("runBenchmarkBtn"),
+  cancelBenchmarkBtn: document.getElementById("cancelBenchmarkBtn"),
+  benchmarkProgress: document.getElementById("benchmarkProgress"),
+  benchmarkTableWrap: document.getElementById("benchmarkTableWrap"),
+  benchmarkFootnote: document.getElementById("benchmarkFootnote")
 };
 
 let currentState = null;
 let currentSettings = null;
+let currentBenchmark = null;
 let pinnedItems = [];
 let activeFilter = "all";
 let quoteExpanded = false;
+let showRawStream = false;
 
 function getDomain(url) {
   try {
@@ -405,6 +429,10 @@ function renderState(state) {
 
   if (state.status === "running") {
     renderStages(state.stage || "searching");
+    renderStreamingPreview(state);
+  } else {
+    els.retryNoticeBanner.classList.add("hidden");
+    els.streamPreviewCard.classList.add("hidden");
   }
 
   if (state.status === "error") {
@@ -417,7 +445,19 @@ function renderState(state) {
     const parts = [];
     if (res.sourceCount) parts.push(`${res.sourceCount} sources`);
     if (res.providerUsed) parts.push(res.providerUsed);
+    if (res.meta?.latencyMs) parts.push(formatLatency(res.meta.latencyMs));
+    if (res.meta && res.meta.costKnown && res.meta.costUsd > 0) {
+      parts.push(formatCostUsd(res.meta.costUsd, true));
+    }
     els.metaStats.textContent = parts.join(" · ");
+    if (res.meta && typeof res.meta.validFirstTry === "boolean") {
+      const badge = document.createElement("span");
+      badge.className = `validation-badge ${res.meta.validFirstTry ? "ok" : "retried"}`;
+      badge.textContent = res.meta.validFirstTry
+        ? "Valid JSON"
+        : "Valid (retried)";
+      els.metaStats.appendChild(badge);
+    }
 
     renderFilterPills();
     renderGroups(res.groups || []);
@@ -425,6 +465,60 @@ function renderState(state) {
   }
 
   updatePinButtonState();
+}
+
+function renderStreamingPreview(state) {
+  const retry = state.retryNotice;
+  if (retry && Array.isArray(retry.errors) && retry.errors.length > 0) {
+    els.retryNoticeErrors.innerHTML = "";
+    for (const msg of retry.errors) {
+      const li = document.createElement("li");
+      li.textContent = msg;
+      els.retryNoticeErrors.appendChild(li);
+    }
+    els.retryNoticeBanner.classList.remove("hidden");
+  } else {
+    els.retryNoticeBanner.classList.add("hidden");
+  }
+
+  const streamText = state.streamingText || "";
+  if (!streamText) {
+    els.streamPreviewCard.classList.add("hidden");
+    return;
+  }
+
+  els.streamPreviewCard.classList.remove("hidden");
+  els.streamCharCount.textContent = `${streamText.length} chars`;
+  els.toggleRawStreamBtn.textContent = showRawStream ? "Summary preview" : "Raw JSON";
+
+  const partialSummary = extractPartialOverallSummary(streamText);
+  els.streamSummaryPreview.textContent =
+    partialSummary || "Receiving structured response...";
+  els.streamRawOutput.textContent = streamText;
+  els.streamRawOutput.classList.toggle("hidden", !showRawStream);
+  if (showRawStream) {
+    els.streamRawOutput.scrollTop = els.streamRawOutput.scrollHeight;
+  }
+}
+
+function syncBenchmarkModelDefaults(provider) {
+  const [defaultA, defaultB] = getDefaultBenchmarkModels(provider);
+  els.benchModelA.placeholder = defaultA;
+  els.benchModelB.placeholder = defaultB;
+  if (!els.benchModelA.value.trim()) els.benchModelA.value = defaultA;
+  if (!els.benchModelB.value.trim()) els.benchModelB.value = defaultB;
+}
+
+function renderBenchmark(report) {
+  currentBenchmark = report;
+  renderBenchmarkReport({
+    report,
+    tableWrapEl: els.benchmarkTableWrap,
+    progressEl: els.benchmarkProgress,
+    footnoteEl: els.benchmarkFootnote,
+    runBtnEl: els.runBenchmarkBtn,
+    cancelBtnEl: els.cancelBenchmarkBtn
+  });
 }
 
 function renderSavedDrawer() {
@@ -540,6 +634,8 @@ function populateSettingsForm(settings) {
 
   els.testResultBox.classList.add("hidden");
   syncProviderSubfields();
+  syncBenchmarkModelDefaults(els.settingLlmProvider.value);
+  renderBenchmark(currentBenchmark);
 }
 
 function collectSettingsFormValues() {
@@ -720,8 +816,21 @@ function attachEventListeners() {
   els.modeBadgeBtn.addEventListener("click", openSettings);
   els.closeSettingsBtn.addEventListener("click", closeDrawers);
 
+  // Toggle raw JSON stream preview
+  els.toggleRawStreamBtn.addEventListener("click", () => {
+    showRawStream = !showRawStream;
+    if (currentState) renderStreamingPreview(currentState);
+  });
+
   // Provider subfield toggling & key reveal
-  els.settingLlmProvider.addEventListener("change", syncProviderSubfields);
+  els.settingLlmProvider.addEventListener("change", () => {
+    syncProviderSubfields();
+    const [defaultA, defaultB] = getDefaultBenchmarkModels(els.settingLlmProvider.value);
+    els.benchModelA.value = defaultA;
+    els.benchModelB.value = defaultB;
+    els.benchModelA.placeholder = defaultA;
+    els.benchModelB.placeholder = defaultB;
+  });
   els.settingSearchProvider.addEventListener("change", syncProviderSubfields);
 
   document.querySelectorAll(".reveal-btn").forEach((btn) => {
@@ -779,22 +888,58 @@ function attachEventListeners() {
     renderModeBadge(currentSettings);
     closeDrawers();
   });
+
+  // Baseline Benchmark runner
+  els.runBenchmarkBtn.addEventListener("click", () => {
+    const candidate = collectSettingsFormValues();
+    const [defaultA, defaultB] = getDefaultBenchmarkModels(candidate.llmProvider);
+    const modelA = els.benchModelA.value.trim() || defaultA;
+    const modelB = els.benchModelB.value.trim() || defaultB;
+
+    els.runBenchmarkBtn.disabled = true;
+    els.runBenchmarkBtn.textContent = "Running...";
+    els.cancelBenchmarkBtn.classList.remove("hidden");
+    els.benchmarkProgress.textContent = `Starting benchmark: ${modelA} vs ${modelB}...`;
+    els.benchmarkProgress.classList.remove("hidden");
+
+    sendRuntimeMessage({
+      type: "RUN_BENCHMARK",
+      settings: candidate,
+      models: [modelA, modelB]
+    }).then((resp) => {
+      if (resp && !resp.ok && resp.error) {
+        els.benchmarkProgress.textContent = `Benchmark error: ${resp.error}`;
+        els.benchmarkProgress.classList.remove("hidden");
+        els.runBenchmarkBtn.disabled = false;
+        els.runBenchmarkBtn.textContent = "Run Baseline (15)";
+        els.cancelBenchmarkBtn.classList.add("hidden");
+      }
+    });
+  });
+
+  els.cancelBenchmarkBtn.addEventListener("click", () => {
+    sendRuntimeMessage({ type: "CANCEL_BENCHMARK" });
+  });
 }
 
 async function init() {
   attachEventListeners();
 
-  const [settings, state, pinned] = await Promise.all([
+  const [settings, state, pinned, benchmark] = await Promise.all([
     getSettings(),
     getAnalysisState(),
-    getPinnedAnalyses()
+    getPinnedAnalyses(),
+    getBenchmarkResults()
   ]);
 
   currentSettings = settings;
   pinnedItems = pinned;
+  currentBenchmark = benchmark;
 
   renderModeBadge(currentSettings);
   renderSavedBadge(pinnedItems);
+  syncBenchmarkModelDefaults(currentSettings.llmProvider);
+  renderBenchmark(currentBenchmark);
   renderState(state);
 
   chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -805,6 +950,7 @@ async function init() {
       if (nextState.runId !== currentState?.runId) {
         activeFilter = "all";
         quoteExpanded = false;
+        showRawStream = false;
         els.anglePopover.classList.add("hidden");
       }
       renderState(nextState);
@@ -819,6 +965,10 @@ async function init() {
       pinnedItems = changes[STORAGE_KEYS.PINNED].newValue;
       renderSavedBadge(pinnedItems);
       updatePinButtonState();
+    }
+
+    if (changes[STORAGE_KEYS.BENCHMARK]?.newValue) {
+      renderBenchmark(changes[STORAGE_KEYS.BENCHMARK].newValue);
     }
   });
 }

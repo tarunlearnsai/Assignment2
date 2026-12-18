@@ -177,6 +177,28 @@
             </div>
           </div>
 
+          <!-- Retry Notice Banner (shown when schema validation triggers retry-once) -->
+          <div id="retryNoticeBanner" class="retry-notice hidden">
+            <div class="retry-notice-title">Schema validation failed — retrying once with error feedback</div>
+            <ul id="retryNoticeErrors" class="retry-notice-errors"></ul>
+          </div>
+
+          <!-- Live Streaming Reply Card -->
+          <div id="streamPreviewCard" class="stream-card hidden">
+            <div class="stream-header">
+              <span class="stream-status">
+                <span class="stream-dot"></span>
+                <span>Live stream</span>
+              </span>
+              <div class="stream-controls">
+                <span id="streamCharCount" class="stream-count">0 chars</span>
+                <button id="toggleRawStreamBtn" type="button" class="text-link-btn">Raw JSON</button>
+              </div>
+            </div>
+            <p id="streamSummaryPreview" class="stream-summary-preview"></p>
+            <pre id="streamRawOutput" class="stream-raw hidden"></pre>
+          </div>
+
           <div class="skeleton-card">
             <div class="skel skel-badge"></div>
             <div class="skel skel-title"></div>
@@ -386,6 +408,36 @@
         <div class="settings-footer">
           <button id="testConnectionBtn" type="button" class="secondary-btn">Test Keys</button>
           <button type="submit" class="primary-btn">Save Settings</button>
+        </div>
+
+        <!-- Baseline Model Benchmark Section -->
+        <div class="setting-group benchmark-group">
+          <div class="benchmark-header">
+            <div>
+              <div class="section-label" style="margin-bottom: 2px;">Baseline Benchmark (15 tasks)</div>
+              <p class="benchmark-subtitle">Compares two models on success, first-try valid JSON, latency, and paid-tier cost.</p>
+            </div>
+          </div>
+
+          <div class="benchmark-models-row">
+            <label class="field">
+              <span>Model A</span>
+              <input id="benchModelA" type="text" placeholder="gemini-2.5-flash" />
+            </label>
+            <label class="field">
+              <span>Model B</span>
+              <input id="benchModelB" type="text" placeholder="gemini-2.5-flash-lite" />
+            </label>
+          </div>
+
+          <div class="benchmark-actions">
+            <button id="runBenchmarkBtn" type="button" class="secondary-btn">Run Baseline (15)</button>
+            <button id="cancelBenchmarkBtn" type="button" class="secondary-btn hidden">Cancel</button>
+          </div>
+
+          <div id="benchmarkProgress" class="benchmark-progress hidden"></div>
+          <div id="benchmarkTableWrap" class="benchmark-table-wrap"></div>
+          <p id="benchmarkFootnote" class="benchmark-footnote hidden"></p>
         </div>
 
         <p class="security-note">
